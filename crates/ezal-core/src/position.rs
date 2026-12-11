@@ -331,7 +331,7 @@ pub const HARD_CODED_CALIBRATION: PositionCalibration = PositionCalibration {
         angle_min_deg: 0.0,
         angle_max_deg: 180.0,
         voltage_min_mv: 20,
-        voltage_max_mv: 2_362,
+        voltage_max_mv: 2_258,
     },
 };
 

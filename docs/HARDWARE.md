@@ -199,8 +199,8 @@ The interface circuit (canonical version in
 
   Runtime calibration uses measured ADC millivolts. The checked-in
   installation maps azimuth **22–2224 mV to 0–450°** and elevation
-  **20–2362 mV to 0–180°**. Its resolution is approximately **0.409° per
-  code in azimuth** and **0.154° per code in elevation**.
+  **20–2258 mV to 0–180°**. Its resolution is approximately **0.409° per
+  code in azimuth** and **0.161° per code in elevation**.
 
   The ±2.048 V range would saturate at 2047 mV, below the measured upper
   endpoints. The ±4.096 V range leaves room for the **15 mV endpoint margin**.
