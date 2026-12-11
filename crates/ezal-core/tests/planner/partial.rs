@@ -10,6 +10,12 @@ fn fixed(_: f64) -> Option<LookAngle> {
 }
 
 fn late_plan(aos_at_ms: u64, used: [u64; 2], duration_ms: u32) -> PlanningReport {
+    // These lifecycle/motion tests evaluate work at a fixed instant. Declare
+    // their accelerated worker explicitly; real-time admission is tested below.
+    let config = PlanningConfig {
+        recovery_steps_per_second: 1_000_000,
+        ..PlanningConfig::default()
+    };
     run(Planner::new(
         fixed,
         PlanningWindow {
@@ -18,7 +24,7 @@ fn late_plan(aos_at_ms: u64, used: [u64; 2], duration_ms: u32) -> PlanningReport
         },
         FULL_TRAVEL_CALIBRATION,
         resting_start(FULL_TRAVEL_CALIBRATION, Pointing::new(180.0, 40.0), used),
-        PlanningConfig::default(),
+        config,
     )
     .unwrap())
 }
@@ -76,7 +82,10 @@ fn gap_report(source: impl Ephemeris) -> PlanningReport {
         window(90_000),
         cal,
         resting_start(cal, Pointing::new(120.0, 80.0), [1000; 2]),
-        nominal(),
+        PlanningConfig {
+            recovery_steps_per_second: 1_000_000,
+            ..nominal()
+        },
     )
     .unwrap())
 }
@@ -412,6 +421,65 @@ fn partial_admission_does_not_bypass_noisy_scenario_motion_faults() {
 }
 
 #[test]
+fn near_zenith_metop_suffix_cannot_be_admitted_with_instantaneous_recovery_computation() {
+    use ezal_core::catalog::Catalog;
+    use ezal_core::installation;
+    use ezal_core::orbit::{GroundStation, Observer};
+    use ezal_core::passes::Track;
+    use ezal_core::position::HARD_CODED_CALIBRATION;
+
+    // Sydney, METOP-B, 2026-10-11 11:07:10 UTC, peak 87.94°. Before the
+    // recovery work ceiling this advertised a ~9.2 s gap, but the live search
+    // needed 199,024 units with only two seconds (3,600 units) until launch.
+    let aos = 1_791_716_830;
+    let los = 1_791_717_606;
+    let mut catalog = Catalog::new();
+    catalog
+        .commit(
+            common::download(
+                include_str!("../fixtures/weather-2026-10-07.tle"),
+                aos - 300,
+            ),
+            2000,
+        )
+        .unwrap();
+    let orbit = catalog
+        .orbits()
+        .find(|orbit| orbit.satellite.norad_id == 38771)
+        .unwrap();
+    let station = GroundStation::new(Observer {
+        latitude_deg: -33.86,
+        longitude_deg: 151.2,
+        altitude_m: 30.0,
+    })
+    .unwrap();
+    let source = Track {
+        orbit,
+        station: &station,
+    };
+    let window = PlanningWindow {
+        aos_unix_s: aos as f64,
+        aos_at_ms: 302_000,
+        duration_ms: ((los - aos) * 1000) as u32,
+    };
+    let start = common::resting_start_with(
+        HARD_CODED_CALIBRATION,
+        Pointing::new(180.0, 10.0),
+        [0; 2],
+        installation::ACTUATOR,
+    );
+    let report = run(Planner::new(
+        source,
+        window,
+        HARD_CODED_CALIBRATION,
+        start,
+        installation::planning_config(),
+    )
+    .unwrap());
+    assert!(report.plan.is_none(), "{report:?}");
+}
+
+#[test]
 fn compact_partial_upload_replays_every_original_scenario_and_recovery() {
     use ezal_core::tracking::offload::UploadedPlan;
     let plan = late_plan(1000, [1000, 2000], 90_000).plan.unwrap();
@@ -426,7 +494,7 @@ fn compact_partial_upload_replays_every_original_scenario_and_recovery() {
             Pointing::new(180.0, 40.0),
             [1000, 2000],
         ),
-        PlanningConfig::default(),
+        plan.config.clone(),
     )
     .unwrap();
     check

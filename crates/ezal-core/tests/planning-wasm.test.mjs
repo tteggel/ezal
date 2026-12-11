@@ -6,7 +6,7 @@ const wasm = readFileSync(wasmPath);
 const module = await WebAssembly.compile(wasm);
 assert.deepEqual(WebAssembly.Module.imports(module), [], "self-contained shared-Rust module");
 const workerSource = readFileSync(new URL("../src/planner-worker.js", import.meta.url), "utf8");
-for (const name of ["nominal", "scenarios", "partial", "unsupported", "invalid", "source-error"]) {
+for (const name of ["nominal", "scenarios", "partial", "recovery-work-limit", "unsupported", "invalid", "source-error"]) {
   const input = readFileSync(`${corpus}/${name}.input`);
   const expected = JSON.parse(readFileSync(`${corpus}/${name}.json`, "utf8"));
   for (const batch of [17, 8192]) {
@@ -20,7 +20,7 @@ for (const name of ["nominal", "scenarios", "partial", "unsupported", "invalid",
       status = api.planner_step(batch);
       const current = output();
       if (status === 0) {
-        assert.equal(current.candidates_total, (current.partial && name !== "partial" ? 2 : 1) * 24);
+        assert.equal(current.candidates_total, (current.partial && !["partial", "recovery-work-limit"].includes(name) ? 2 : 1) * 24);
       }
       if (current.work_steps !== undefined) { assert.ok(current.work_steps >= steps); steps = current.work_steps; }
     }

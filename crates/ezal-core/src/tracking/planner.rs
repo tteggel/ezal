@@ -67,6 +67,11 @@ pub struct PlanningConfig {
     pub sky_rate_bound_deg_per_s: f32,
     /// Maximum following/control interval; phase and actuator deadlines shorten it.
     pub step_ms: u64,
+    /// Assumed sustained live recovery throughput, including propagation and
+    /// executor load. Admission and runtime share the resulting work ceiling.
+    /// The provisional default comes from the host device instruction model;
+    /// commissioning must validate this rate on the board.
+    pub recovery_steps_per_second: u64,
     /// Fixed reference used by every scenario's feedback follower.
     pub reference: MotorProfile,
     /// Extra residual improvement needed to request a minimum pulse.
@@ -105,6 +110,7 @@ impl PlanningConfig {
             uncertainty_deg: 1.0,
             sky_rate_bound_deg_per_s: 2.0,
             step_ms: 20,
+            recovery_steps_per_second: super::INTERCEPT_STEPS_PER_SECOND,
             reference,
             deadband_deg: 0.15,
             preparation_tolerance_deg: 3.0,
@@ -458,6 +464,7 @@ impl<E: Ephemeris> Planner<E> {
             || !config.sky_rate_bound_deg_per_s.is_finite()
             || !(0.01..=20.0).contains(&config.sky_rate_bound_deg_per_s)
             || !(1..=20).contains(&config.step_ms)
+            || config.recovery_steps_per_second == 0
             || config.scenarios.is_empty()
             || !config.preparation_tolerance_deg.is_finite()
             || !(0.1..=5.0).contains(&config.preparation_tolerance_deg)
@@ -1296,6 +1303,7 @@ wire_struct!(PlanningConfig {
     uncertainty_deg,
     sky_rate_bound_deg_per_s,
     step_ms,
+    recovery_steps_per_second,
     reference,
     deadband_deg,
     preparation_tolerance_deg,

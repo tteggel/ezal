@@ -119,7 +119,13 @@ fn publish(device: &mut Device, report: PlanningReport, inputs: ExecutionInputs)
 fn arm_recorded() -> Device {
     // Only the quiet nominal assumption admits this fixture. The separate
     // production-profile test must reject it; this does not relax firmware.
-    let (mut device, report, inputs) = planned(FULL_EVENT, nominal(), [0; 2]);
+    // This motion acceptance rig explicitly runs an accelerated virtual worker.
+    // Its partial admission must declare the same throughput it executes below.
+    let config = PlanningConfig {
+        recovery_steps_per_second: WORK_PER_TICK as u64 * 100,
+        ..nominal()
+    };
+    let (mut device, report, inputs) = planned(FULL_EVENT, config, [0; 2]);
     assert!(report.plan.is_some(), "{report:?}");
     publish(&mut device, report, inputs);
     device.request(2, TrackingAction::Arm);
@@ -269,6 +275,7 @@ fn recorded_complete_window_executes_its_admitted_reception_then_holds_without_a
 fn production_assumptions_and_exhausted_duty_refuse_the_recorded_pass_without_motion() {
     for (name, planning, used) in [
         ("nine scenarios", PlanningConfig::default(), [0; 2]),
+        ("device recovery budget", nominal(), [0; 2]),
         ("exhausted duty", nominal(), [300_000; 2]),
     ] {
         let (mut device, report, inputs) = planned(FULL_EVENT, planning, used);

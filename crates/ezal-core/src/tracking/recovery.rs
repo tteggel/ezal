@@ -49,6 +49,22 @@ pub(super) struct RecoveryMetrics {
 
 /// Initial lead for incremental planning while the dish remains inhibited.
 pub const INTERCEPT_PLANNING_LEAD_MS: u64 = 2_000;
+/// Default provisional recovery throughput: the host device model's 18 units
+/// per 10 ms, not a board timing measurement. Frozen in
+/// [`super::PlanningConfig::recovery_steps_per_second`].
+pub const INTERCEPT_STEPS_PER_SECOND: u64 = 1_800;
+// Covers the maximum supported control interval and the worker's idle poll.
+const INTERCEPT_PUBLISH_MARGIN_MS: u64 = 20;
+
+/// Reserve a control interval to publish the result before its exact launch.
+/// The offline partial search and live search use the same computation ceiling;
+/// browser speed must not make an unaffordable recovery armable.
+fn intercept_work_limit(config: &super::PlanningConfig) -> u64 {
+    INTERCEPT_PLANNING_LEAD_MS
+        .saturating_sub(INTERCEPT_PUBLISH_MARGIN_MS)
+        .saturating_mul(config.recovery_steps_per_second)
+        / 1_000
+}
 /// Finite search resolution. “Earliest” refers to these candidates, not a
 /// proof that every possible path or intermediate arrival time was considered.
 pub const INTERCEPT_GRID_MS: u64 = 1_000;
@@ -348,6 +364,7 @@ pub(super) struct InterceptSearch {
     scenario: usize,
     sim: Option<Simulation>,
     previous: Option<(u64, f32, Pointing)>,
+    work_limit: u64,
     pub work_steps: u64,
     pub result: Option<Intercept>,
     pub finished: bool,
@@ -398,6 +415,7 @@ impl InterceptSearch {
             scenario: 0,
             sim: None,
             previous: None,
+            work_limit: intercept_work_limit(plan.config),
             work_steps: 0,
             result: None,
             finished: false,
@@ -421,7 +439,7 @@ impl InterceptSearch {
         if self.finished {
             return Ok(());
         }
-        if self.work_steps >= MAX_PLANNING_STEPS {
+        if self.work_steps >= self.work_limit.min(MAX_PLANNING_STEPS) {
             self.hold = RecoveryHold::WorkLimit;
             self.finished = true;
             return Ok(());

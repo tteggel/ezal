@@ -12,6 +12,7 @@ fn main() {
         "nominal",
         "scenarios",
         "partial",
+        "recovery-work-limit",
         "unsupported",
         "invalid",
         "source-error",
@@ -52,6 +53,10 @@ fn main() {
                     Err(error) => format!("{{\"status\":3,\"error\":\"{error:?}\"}}"),
                     Ok(report) => match report.plan {
                         Some(plan) => {
+                            assert_ne!(
+                                case, "recovery-work-limit",
+                                "unaffordable recovery is unsupported"
+                            );
                             if case == "partial" {
                                 assert!(!plan.reception().is_complete());
                             }

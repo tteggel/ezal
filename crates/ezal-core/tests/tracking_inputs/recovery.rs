@@ -125,6 +125,25 @@ impl Rig {
         }
         self.runtime.recovery().unwrap()
     }
+
+    /// The same 18-unit/10 ms device budget as end_to_end.rs. Time, feedback
+    /// and physical output continue while the incremental search runs.
+    fn plan_with_device_time(&mut self) -> RecoveryStatus {
+        let deadline = self.entered().episode.deadline_ms();
+        loop {
+            for _ in 0..36 {
+                if !self
+                    .runtime
+                    .step_reacquisition(self.observe(self.now))
+                    .unwrap()
+                {
+                    return self.runtime.recovery().unwrap();
+                }
+            }
+            assert!(self.now + 20 < deadline);
+            self.tick(self.now + 20);
+        }
+    }
 }
 
 #[test]
@@ -230,7 +249,7 @@ fn joins_late_and_follows_to_los(synced: u64) {
         rig.runtime.recovery().unwrap().episode.cause(),
         RecoveryCause::LateAcquisition
     );
-    let recovery = rig.plan();
+    let recovery = rig.plan_with_device_time();
     assert!(recovery.intercept_at_ms.is_some(), "{recovery:?}");
     while rig.runtime.snapshot().phase == TrackingPhase::Reacquiring && rig.now < LOS {
         rig.tick(rig.now + 20);

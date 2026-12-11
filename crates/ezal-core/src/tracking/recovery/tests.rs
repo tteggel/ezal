@@ -71,7 +71,12 @@ fn plan() -> TrackingPlan {
             },
             FULL_TRAVEL_CALIBRATION,
             rest(Pointing::new(180.0, 45.0), 2000, [0, 0]),
-            PlanningConfig::default(),
+            PlanningConfig {
+                // Motion proofs below hold device time fixed. Their accelerated
+                // worker assumption is separate from the device-budget test.
+                recovery_steps_per_second: MAX_PLANNING_STEPS,
+                ..PlanningConfig::default()
+            },
         )
         .unwrap();
         while !planner.is_finished() {
@@ -123,6 +128,44 @@ fn future_intercept_qualifies_all_scenarios_and_the_whole_remaining_pass() {
     );
     assert!(failed.result.is_none());
     assert_eq!(failed.hold, RecoveryHold::NoIntercept);
+}
+
+#[test]
+fn reachable_suffix_is_refused_when_validation_exceeds_the_live_computation_lead() {
+    let mut plan = plan();
+    plan.config.recovery_steps_per_second = INTERCEPT_STEPS_PER_SECOND;
+    let start = rest(Pointing::new(180.0, 35.0), AOS + 2000, [1000, 12000]);
+    let source = |_: f64| {
+        Some(LookAngle {
+            azimuth_deg: 180.0,
+            elevation_deg: 45.0,
+        })
+    };
+    let mut search = InterceptSearch::new(&plan, start, AOS + 32000).unwrap();
+    // Spend worker units while the device's clock advances at the existing
+    // modeled rate. Leave a control interval to deliver a successful result.
+    let mut now = start.at_ms;
+    while !search.finished {
+        for _ in 0..18 {
+            search.step(&plan, &source).unwrap();
+            if search.finished {
+                break;
+            }
+        }
+        now += 10;
+        assert!(now < search.launch_at_ms());
+    }
+    assert!(search.result.is_none());
+    assert_eq!(search.hold, RecoveryHold::WorkLimit);
+    // This is a computation rejection, not a lost motion-proof capability.
+    let mut physical_plan = plan.clone();
+    physical_plan.config.recovery_steps_per_second = MAX_PLANNING_STEPS;
+    let mut physical = InterceptSearch::new(&physical_plan, start, AOS + 32000).unwrap();
+    while !physical.finished {
+        physical.step(&physical_plan, &source).unwrap();
+    }
+    assert!(physical.result.is_some());
+    assert!(physical.work_steps > search.work_steps);
 }
 
 #[test]

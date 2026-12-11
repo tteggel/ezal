@@ -6,10 +6,10 @@ use ezal_core::tracking::offload::PlanningInput;
 use ezal_core::tracking::*;
 
 pub fn portable(case: &str) -> (ExecutionInputs, PlanningInput) {
-    let late = case == "partial";
+    let late = matches!(case, "partial" | "recovery-work-limit");
     let duration_s = if case == "source-error" {
         1800
-    } else if late {
+    } else if case == "recovery-work-limit" {
         90
     } else {
         30
@@ -64,7 +64,7 @@ pub fn portable(case: &str) -> (ExecutionInputs, PlanningInput) {
     runtime
         .refresh(&[event], PlanRevisions { orbit: 1, start: 1 }, observation)
         .unwrap();
-    let config = if case == "nominal" || case == "partial" {
+    let config = if case == "nominal" || late {
         nominal()
     } else {
         PlanningConfig::default()

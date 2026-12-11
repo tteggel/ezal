@@ -389,8 +389,12 @@ the **same frozen mechanical route**:
    joins at 1 s intervals: slew toward each future point, then rejoin the route
    at its original time.
 3. Evaluate every configured scenario through the remaining pass and final
-   coast, one propagation and one simulation service per step, within the
-   planner's step ceiling. From the join onward, the intersample pointing bound
+   coast, one propagation and one simulation service per step. The two-second
+   computation lead permits at most 3,564 units with the default
+   `PlanningConfig::recovery_steps_per_second`: the provisional device budget
+   of 18 units per 10 ms, with 20 ms reserved to publish before launch. An
+   unfinished search holds with `WorkLimit`; a missed wall-clock launch still
+   holds with `MissedLaunch`. From the join onward, the intersample pointing bound
    must fit the smaller of 2° and the plan's allocation, leaving time for the
    recovery dwell.
 4. Accept the earliest qualifying candidate in this search. At launch, require
@@ -417,7 +421,15 @@ settled feedback, then runs the intercept search from that actuator copy
 through original LOS and final coast. Prefix duty and relay history carry into
 recovery; a nominal failure is never relabelled as support. Complete routes are
 always preferred; within the partial search the first qualifying route wins.
-The nested work shares the job's step limit.
+The nested work shares the job's step limit. Each recovery search also obeys
+the same computation ceiling as live execution, including rejected join candidates,
+every scenario, the remaining pass and final coast. A mechanically feasible
+suffix that cannot be validated within that budget remains unsupported, even
+when browser-assisted planning computes it quickly. The throughput assumption
+must be checked on the board with full recovery propagation and executor load;
+the host instruction model is not a hardware timing guarantee. The throughput
+is frozen with the plan and included in versioned browser snapshots; accelerated
+host simulations must explicitly declare their own worker rate.
 
 A [partial plan](../crates/ezal-core/src/tracking/reception.rs) keeps the
 original pass identity, AOS, LOS and route, and exposes the missed interval

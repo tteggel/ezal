@@ -12,7 +12,7 @@ use crate::wire::{Reader, Wire, Writer};
 use core::fmt::{self, Write};
 
 /// Wire schema. Change whenever snapshot encoding or planner semantics change.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 /// Bounded portable input; only one is held by the device.
 pub const INPUT_CAPACITY: usize = 4096;
 

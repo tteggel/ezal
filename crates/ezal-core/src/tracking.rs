@@ -53,7 +53,8 @@ pub use planner::{
 };
 pub use reception::{ReceptionCoverage, ReceptionGap, ReceptionWindow, PARTIAL_ADMISSION_LEAD_MS};
 pub use recovery::{
-    RecoveryHold, RecoveryStatus, INTERCEPT_GRID_MS, INTERCEPT_PLANNING_LEAD_MS, INTERCEPT_RETRY_MS,
+    RecoveryHold, RecoveryStatus, INTERCEPT_GRID_MS, INTERCEPT_PLANNING_LEAD_MS,
+    INTERCEPT_RETRY_MS, INTERCEPT_STEPS_PER_SECOND,
 };
 pub use route::{Route, RouteChoice, RouteKind, CANDIDATES};
 pub use runtime::{RuntimeError, RuntimeObservation, TrackingRuntime, TrackingSummary};
