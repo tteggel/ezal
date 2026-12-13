@@ -321,11 +321,12 @@ fn validate_adc_readings(
 /// Replace these values with measurements from the calibration procedure in
 /// `docs/CALIBRATION.md` whenever the feedback hardware changes.
 pub const HARD_CODED_CALIBRATION: PositionCalibration = PositionCalibration {
+    // Measured at 0° (20 mV) and 360° (1778 mV); 450° extends that line.
     azimuth: AxisCalibration {
         angle_min_deg: 0.0,
         angle_max_deg: 450.0,
-        voltage_min_mv: 22,
-        voltage_max_mv: 2_224,
+        voltage_min_mv: 20,
+        voltage_max_mv: 2_218,
     },
     elevation: AxisCalibration {
         angle_min_deg: 0.0,

@@ -198,7 +198,7 @@ The interface circuit (canonical version in
   [ADS1015 datasheet Table 7-1](https://www.ti.com/lit/ds/symlink/ads1015.pdf).
 
   Runtime calibration uses measured ADC millivolts. The checked-in
-  installation maps azimuth **22–2224 mV to 0–450°** and elevation
+  installation maps azimuth **20–2218 mV to 0–450°** and elevation
   **20–2258 mV to 0–180°**. Its resolution is approximately **0.409° per
   code in azimuth** and **0.161° per code in elevation**.
 

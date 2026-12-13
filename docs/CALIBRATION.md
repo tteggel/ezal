@@ -22,10 +22,12 @@ The single source of truth is `HARD_CODED_CALIBRATION` in
 | ADC channel | G-5500 signal | mechanical range | measured ADC range |
 |-------------|---------------|------------------|--------------------|
 | A0          | elevation     | 0°–180°          | 20 mV at 0°, 2258 mV at 180° |
-| A1          | azimuth       | 0°–450°          | 22 mV at 0°, 2224 mV at 450° |
+| A1          | azimuth       | 0°–450°          | 20 mV at 0°, 2218 mV at 450° |
 
 The elevation check reading at 90° is 1143 mV, 4 mV (two ADC codes, 0.3°)
 above the two-point line, so the axis is linear within reading resolution.
+Azimuth was measured at 0° and at 360° (1778 mV); the 450° value extends
+that line, since the overlap end was not measured.
 
 These checked-in installation values govern manual and tracking movement.
 The mapping accepts at most 15 mV of endpoint noise before declaring feedback
@@ -74,7 +76,7 @@ feedback, with the reason shown below the pad. `feedback-invalid` means at
 least one ADC voltage is outside the accepted calibrated range or at an ADC
 rail; being online and owning control does not clear that block. With the
 current values and the 15 mV margin, A0 must be 5–2273 mV and A1 must be
-7–2239 mV. If feedback becomes invalid during a hold, the dashboard stops
+5–2233 mV. If feedback becomes invalid during a hold, the dashboard stops
 the request; recovery requires releasing and pressing again.
 
 For initial measurements, keep the Pico's four direction leads disconnected
