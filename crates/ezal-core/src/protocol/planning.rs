@@ -2,15 +2,19 @@
 use super::decimal;
 use crate::coordination::CoordinationState;
 use crate::session::CommandFreshness;
-use crate::tracking::offload::UploadedPlan;
+use crate::tracking::offload::{UploadedPlan, UPLOAD_CAPACITY};
 
 /// Maximum snapshot payload in one binary WebSocket message.
 pub const PLANNING_CHUNK_SIZE: usize = 192;
 /// Little-endian job (u64), offset (u16), total snapshot size (u16).
 pub const PLANNING_CHUNK_HEADER_SIZE: usize = 12;
 
-/// `plan:proof:lease:job:get` or `plan:proof:lease:job:put:candidate:partial:digest`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Maximum text envelope with three full-width u64 identities and a plan.
+pub const PLANNING_UPLOAD_TEXT_CAPACITY: usize =
+    "plan::::put:".len() + 3 * 20 + 2 * UPLOAD_CAPACITY;
+
+/// `plan:proof:lease:job:get` or `plan:proof:lease:job:put:hex-result`.
+#[derive(Clone, Copy, Debug, PartialEq)]
 #[allow(missing_docs)]
 pub struct PlanningIntent {
     pub proof: u64,
@@ -27,21 +31,16 @@ impl PlanningIntent {
         let upload = match fields.next()? {
             "get" => None,
             "put" => {
-                let candidate = decimal(fields.next()?)?;
-                if usize::from(candidate) >= crate::tracking::CANDIDATES {
+                let payload = fields.next()?.as_bytes();
+                let mut bytes = [0; UPLOAD_CAPACITY];
+                let len = payload.len() / 2;
+                if payload.len() % 2 != 0 || len > bytes.len() {
                     return None;
                 }
-                let partial = match fields.next()? {
-                    "0" => false,
-                    "1" => true,
-                    _ => return None,
-                };
-                Some(UploadedPlan {
-                    job,
-                    candidate,
-                    partial,
-                    digest: decimal(fields.next()?)?,
-                })
+                for (out, &[high, low]) in bytes.iter_mut().zip(payload.as_chunks::<2>().0) {
+                    *out = (hex(high)? << 4) | hex(low)?;
+                }
+                Some(UploadedPlan::decode(job, &bytes[..len])?)
             }
             _ => return None,
         };
@@ -53,9 +52,17 @@ impl PlanningIntent {
         })
     }
 }
+fn hex(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        _ => None,
+    }
+}
+
 impl CoordinationState {
     /// Admit only a fresh observation from the current controller connection.
-    /// This queues validation; it does not arm, move, renew a lease or publish a plan.
+    /// Queue the result for the current planning worker without changing the run.
     pub fn request_planning(
         &mut self,
         client: u32,

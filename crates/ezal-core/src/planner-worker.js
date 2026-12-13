@@ -1,5 +1,5 @@
 // Only scheduling and the ABI live here. Geometry, interpolation, controller,
-// scenarios, partial reception and uploaded-plan identity all run in Rust.
+// scenarios, partial reception and result encoding all run in Rust.
 self.onmessage = async ({ data }) => {
   try {
     const started = performance.now();

@@ -1,7 +1,7 @@
 //! Background planning for the selected pass. Firmware polls one
 //! [`PlanningWorker`] from its own task and yields between units; host tests
 //! poll the same worker against a simulated rotator. Offload uses a device-issued
-//! immutable snapshot; browsers supply only a reproducible candidate to recheck.
+//! immutable snapshot and accepts the controller's evaluated browser result.
 
 use heapless::Vec;
 
@@ -34,7 +34,7 @@ pub struct PlanningWorker {
     config: PlanningConfig,
     settings: InputSettings,
     job: Option<Planner<PlanningTrack>>,
-    verifying: bool,
+    browser_plan: bool,
 }
 
 impl CoordinationState {
@@ -76,7 +76,7 @@ impl PlanningWorker {
             config,
             settings,
             job: None,
-            verifying: false,
+            browser_plan: false,
         }
     }
 
@@ -106,22 +106,24 @@ impl PlanningWorker {
             .is_some_and(|job| Some(job.source().inputs().ticket()) != ticket)
         {
             self.job = None;
-            self.verifying = false;
+            self.browser_plan = false;
         }
         if state.tracking_operation(now(), |runtime, observation| {
             runtime.step_reacquisition(observation).unwrap_or(false)
         }) {
             return PlanningUnit::Recovery;
         }
-        // A receipt cannot replace ongoing verification or consume repeated work.
-        if !self.verifying {
+        // A receipt cannot replace a browser route already being built.
+        if !self.browser_plan {
             if let Some(upload) = state.planning.upload.take() {
                 if let Some(job) = self.job.as_mut() {
-                    if Some(upload.job) == ticket.map(PlanTicket::serial)
-                        && job.queue_verification(upload)
-                    {
-                        self.verifying = true;
-                        state.planning.reset_work(at);
+                    if Some(upload.job) == ticket.map(PlanTicket::serial) {
+                        if job.queue_browser_plan(upload) {
+                            self.browser_plan = true;
+                            state.planning.reset_work(at);
+                        } else {
+                            state.planning.reject_upload(at);
+                        }
                     }
                 }
             }
@@ -133,18 +135,13 @@ impl PlanningWorker {
             return PlanningUnit::Idle;
         };
         let _ = job.step();
-        let verification_result = job.take_verification_result();
-        if verification_result == Some(false) {
-            self.verifying = false;
-            state.planning.offer_len = 0;
-            state.planning.reset_work(now());
-            if let Some(status) = &mut state.planning.status {
-                status.upload_error = true;
-                status.offload_ready = false;
-            }
+        let upload_result = job.take_upload_result();
+        if upload_result == Some(false) {
+            self.browser_plan = false;
+            state.planning.reject_upload(now());
         }
         let progress = job.progress();
-        state.planning.observe(progress, self.verifying, now());
+        state.planning.observe(progress, self.browser_plan, now());
         // Geometry has visited the entire window, so every minute knot is now
         // cached. Preparing the offer performs no additional SGP4 propagation.
         if state.planning.offer_len == 0
@@ -173,11 +170,11 @@ impl PlanningWorker {
         if job.is_finished() {
             let inputs = job.source().inputs().clone();
             let result = job.take_report();
-            self.verifying = false;
+            self.browser_plan = false;
             if let Some(status) = &mut state.planning.status {
                 status.offload_ready = false;
                 // A queued receipt may lose the race to local completion.
-                status.verifying = verification_result == Some(true);
+                status.browser_plan = upload_result == Some(true);
             }
             self.job = None;
             state.tracking_operation(now(), |runtime, observation| {
@@ -279,7 +276,7 @@ pub struct PlanningStatus {
     pub attempt: u32,
     pub restart_reason: &'static str,
     pub work: Option<PlannerProgress>,
-    pub verifying: bool,
+    pub browser_plan: bool,
     pub offload_ready: bool,
     pub upload_error: bool,
     pub eta_ms: Option<u64>,
@@ -343,34 +340,41 @@ impl PlanningState {
             attempt: 1,
             restart_reason: reason,
             work: None,
-            verifying: false,
+            browser_plan: false,
             offload_ready: false,
             upload_error: false,
             eta_ms: None,
             upper_ms: None,
         });
     }
+    fn reject_upload(&mut self, now: u64) {
+        self.offer_len = 0;
+        self.reset_work(now);
+        if let Some(status) = &mut self.status {
+            status.upload_error = true;
+            status.offload_ready = false;
+        }
+    }
     fn reset_work(&mut self, now: u64) {
-        // Verification shares the planner's cumulative counters. Keep their
-        // original time origin when switching between local work and validation.
+        // Keep cumulative counters and their original time origin.
         if let Some(status) = &mut self.status {
             status.attempt = status.attempt.saturating_add(1);
             status.work = None;
-            status.verifying = false;
+            status.browser_plan = false;
             status.updated_at_ms = now;
             status.last_progress_at_ms = now;
             status.eta_ms = None;
             status.upper_ms = None;
         }
     }
-    fn observe(&mut self, work: PlannerProgress, verifying: bool, now: u64) {
+    fn observe(&mut self, work: PlannerProgress, browser_plan: bool, now: u64) {
         if let Some(status) = &mut self.status {
             if status.work.is_none_or(|p| p.work_steps != work.work_steps) {
                 status.last_progress_at_ms = now;
             }
             status.updated_at_ms = now;
             status.work = Some(work);
-            status.verifying = verifying;
+            status.browser_plan = browser_plan;
             let elapsed = now.saturating_sub(self.work_started_at_ms);
             if elapsed >= 1000 && work.work_steps > 0 {
                 status.upper_ms = Some(
@@ -380,7 +384,7 @@ impl PlanningState {
                 );
                 // Early failures make candidate costs variable. This is an estimate,
                 // only after two candidates, not a percentage or promised deadline.
-                if !verifying && work.candidates_done >= 2 {
+                if !browser_plan && work.candidates_done >= 2 {
                     let total = work.candidates_total;
                     status.eta_ms = Some(
                         elapsed.saturating_mul(total.saturating_sub(work.candidates_done) as u64)
@@ -416,7 +420,7 @@ impl CoordinationState {
         out[..count].copy_from_slice(&self.planning.offer[offset..offset + count]);
         Some((count, self.planning.offer_len))
     }
-    /// Queue one browser candidate for independent validation. Transport must
+    /// Queue a browser result for the current job. Transport must
     /// authorize the current connection and observation before calling this.
     pub(crate) fn upload_plan(&mut self, plan: UploadedPlan) -> bool {
         if self.tracking().planning_ticket().map(PlanTicket::serial) != Some(plan.job)
@@ -426,7 +430,7 @@ impl CoordinationState {
             || self
                 .planning
                 .status
-                .is_some_and(|s| s.verifying || s.upload_error)
+                .is_some_and(|s| s.browser_plan || s.upload_error)
         {
             return false;
         }

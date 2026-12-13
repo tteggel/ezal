@@ -513,7 +513,7 @@ Ten seconds without work produces a possible-stall or recovery-pause message;
 stale telemetry reports unavailable status rather than pretending work is
 continuing. Job restarts include their count and changed-input reason, with
 repeated restarts called out after three. An attempt counter makes the switch
-to browser validation, and a rejected upload's local fallback, visible too.
+to importing a browser plan and a rejected upload's local fallback visible too.
 Terminal input, propagation, geometry-capacity and work-limit failures retain
 the lifecycle's explicit blocked reason. Unsupported search results remain
 separate from planner errors.
@@ -537,30 +537,20 @@ geometry has populated every knot, so it adds no burst of SGP4 propagation.
 `PlanningTrack` and its portable `PreparedTrack` call the same interpolation
 function. Live execution still propagates the frozen orbital inputs directly.
 
-An uploaded plan is compact: job identity, finite candidate index, complete or
-partial search, and a fingerprint of the full chosen result. The candidate is a
-reproducible recipe for the route, so the browser need not upload thousands of
-knots or authoritative feasibility claims. The device independently rebuilds
-and simulates that candidate, including every scenario, preparation, partial
-recovery and final coast, and requires the result to match. The fingerprint is
-an equivalence check, not a security credential. This offloads route search;
-the winning candidate's validation still takes device time. Independent
-validation proves that candidate's feasibility; it does not prove that an
-untrusted browser searched every candidate or chose the highest-ranked one.
-The shipped WASM runs the complete unchanged search, and equivalence tests
-check its selected result against native Rust.
+An upload carries the device job ID, route index, simulated preparation and
+reception coverage, and evaluation metrics. The device trusts the controller
+browser's simulation and rebuilds the selected route from its device-owned
+geometry, with installed travel checks. It checks the result's bounds and
+schedule before publishing and performs no motor/feedback simulation for the
+browser result.
 
-The current controller lease, connection, fresh observation, network generation
-and immutable ticket gate uploads. One upload can enter validation per job;
-duplicate, stale, replaced and cancelled jobs cannot publish. A mismatch or
-unsupported candidate resumes local search and disables further uploads for
-that job. Verification waits for the next candidate boundary, then reuses the
-same workspace while retaining the original resting snapshot, completed
-candidates and best local result. Publication still uses the existing source, clock, starting-state,
-preparation, expiry and rehearsal checks. Uploading never arms a pass or moves
-the dish. Closing or hiding the page cancels its worker; device planning and
-armed execution continue. Accepted plans retain their browser-validation
-provenance in telemetry until their bound job is replaced.
+The controller lease, fresh observation, network generation and immutable
+ticket gate uploads. One upload can be queued per job. An invalid upload
+returns the worker to local planning and disables further uploads for that job.
+Publication goes through the device's source, clock, starting-state, expiry
+and rehearsal checks. Arming is a separate operator action. Live following,
+recovery, feedback and output limits run on the device. Closing or hiding the
+page cancels its worker. Device planning and armed execution continue.
 
 Firmware built with `--features browser-planner` compiles `ezal-wasm` from the
 same checkout and embeds the module and worker script at `/planner.wasm` and
@@ -620,7 +610,7 @@ Browser planning uses the same connection:
 
 ```text
 plan:<proof>:<lease>:<job>:get
-plan:<proof>:<lease>:<job>:put:<candidate>:<partial-0-or-1>:<digest>
+plan:<proof>:<lease>:<job>:put:<hex-result>
 ```
 
 Input replies are ordered binary WebSocket messages: a little-endian `job`
@@ -628,7 +618,7 @@ Input replies are ordered binary WebSocket messages: a little-endian `job`
 of snapshot bytes. The dashboard reads candidate, input and chunk limits from
 `dashboard-config.js`. A JSON `planning_result` carries `job`, `upload` and
 `ok`; a successful download acknowledgement means every chunk was sent, and a
-successful upload acknowledgement means queued for validation. Subsequent
+successful upload acknowledgement means queued for route reconstruction. Subsequent
 telemetry is authoritative for acceptance. These frames issue no freshness
 proof and renew no authority.
 
@@ -687,8 +677,8 @@ with multiple batch sizes, and the served worker script. The corpus covers
 nominal and nine-scenario complete plans, partial reception, unsupported search,
 invalid configuration and propagation failure through a maximum-length window.
 Native checks also compare the complete report against lazy device knots and
-compare every field of the winning plan against independent candidate replay.
+compare every field of the winning plan against the device-imported result.
 `planning_offload.rs` exercises upload admission, delayed publication, stale
-jobs, duplicates, malformed snapshots and mismatched-result fallback. These are
+jobs, duplicates, malformed payloads and invalid-route fallback. These are
 software equivalence checks; device/browser timing and stack high-water use
 still need measurement on the installed hardware.

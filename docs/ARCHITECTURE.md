@@ -329,8 +329,8 @@ technology, and never addresses the reader.
 
 
 Browser planning uses `ezal-wasm`, a thin ABI around the same core planner.
-`coordination::PlanningWorker` exports bounded immutable inputs and independently
-validates an uploaded candidate before publishing through `TrackingRuntime`.
-The browser never supplies authoritative source revisions, actuator history or
-execution timing. See [planning feedback and browser calculation](TRACKING.md#planning-feedback-and-browser-calculation)
-for progress, equivalence, transport and admission rules.
+`coordination::PlanningWorker` exports immutable inputs, accepts feasibility
+results from the leased browser and reconstructs the route on the device
+before publishing through `TrackingRuntime`. See
+[planning feedback and browser calculation](TRACKING.md#planning-feedback-and-browser-calculation)
+for progress, transport and admission rules.

@@ -63,7 +63,10 @@ pub extern "C" fn planner_step(budget: u32) -> u32 {
                 Ok(report) => match report.plan {
                     Some(plan) => {
                         let u = UploadedPlan::new(s.job, &plan);
-                        s.output = format!("{{\"job\":\"{}\",\"candidate\":{},\"partial\":{},\"digest\":\"{}\",\"work_steps\":{}}}", u.job, u.candidate, u.partial, u.digest, report.work_steps);
+                        use std::fmt::Write as _;
+                        s.output = format!("{{\"job\":\"{}\",\"work_steps\":{},\"plan\":\"", u.job, report.work_steps);
+                        u.write_hex(&mut s.output).unwrap();
+                        writeln!(s.output, "\"}}").unwrap();
                         s.status = 1;
                     }
                     None => { s.output = format!("{{\"error\":\"No supported route found\",\"work_steps\":{}}}", report.work_steps); s.status = 2; }

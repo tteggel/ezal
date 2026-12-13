@@ -117,7 +117,7 @@ fn finish(state: &mut CoordinationState, worker: &mut PlanningWorker) {
     panic!("bounded fixture did not finish");
 }
 #[test]
-fn uploaded_plan_is_independently_rebuilt_before_publication() {
+fn uploaded_plan_publishes_without_a_device_simulation() {
     let (mut state, mut worker, client, freshness, mut intent) = setup();
     let plan = calculate(offer(&state, intent.job));
     intent.upload = Some(UploadedPlan::new(intent.job, &plan));
@@ -140,23 +140,27 @@ fn uploaded_plan_is_independently_rebuilt_before_publication() {
     assert!(state.request_planning(client, intent, &freshness, 2000));
     assert!(!state.request_planning(client, intent, &freshness, 2000));
     assert!(state.tracking().bound_plan().is_none());
-    worker.poll(&mut state, |_| Some(source()), || 2000);
-    assert!(state.planning_status().unwrap().verifying);
-    assert!(state.tracking().bound_plan().is_none());
-    finish(&mut state, &mut worker);
+    let src = source();
+    for _ in 0..200 {
+        worker.poll(&mut state, |_| Some(src.clone()), || 2000);
+        if state.tracking().bound_plan().is_some() {
+            break;
+        }
+    }
     assert_eq!(state.tracking().bound_plan().unwrap().plan(), &plan);
     assert_eq!(state.tracking().snapshot().mode, TrackingMode::Manual);
     let status = state.planning_status().unwrap();
-    assert!(status.verifying);
+    assert!(status.browser_plan);
     assert!(!status.offload_ready);
     assert_eq!(status.work.unwrap().phase, "complete");
 }
+
 #[test]
-fn mismatched_result_falls_back_without_publishing_browser_claims() {
+fn invalid_browser_route_falls_back_to_the_original_local_search() {
     let (mut state, mut worker, client, freshness, mut intent) = setup();
     let plan = calculate(offer(&state, intent.job));
     let mut upload = UploadedPlan::new(intent.job, &plan);
-    upload.digest ^= 1;
+    upload.candidate = 23;
     intent.upload = Some(upload);
     assert!(state.request_planning(client, intent, &freshness, 2000));
     // Fresh feedback can precede the next output service without changing the
@@ -184,7 +188,7 @@ fn mismatched_result_falls_back_without_publishing_browser_claims() {
         }
     }
     assert!(state.planning_status().unwrap().upload_error);
-    assert!(!state.planning_status().unwrap().verifying);
+    assert!(!state.planning_status().unwrap().browser_plan);
     assert!(state.tracking().bound_plan().is_none());
     assert!(!state.request_planning(client, intent, &freshness, 2000));
     finish(&mut state, &mut worker);
@@ -192,83 +196,29 @@ fn mismatched_result_falls_back_without_publishing_browser_claims() {
 }
 
 #[test]
-fn in_place_verification_preserves_completed_local_candidates_and_best_report() {
-    let (_, input) = common::planning::portable("nominal");
-    let mut baseline = input.clone().planner().unwrap();
-    while !baseline.is_finished() {
-        baseline.step().unwrap();
-    }
-    let expected = baseline.take_report().unwrap();
-    let mut upload = UploadedPlan::new(input.job, expected.plan.as_ref().unwrap());
-    upload.digest ^= 1;
-    let mut planner = input.clone().planner().unwrap();
-    while planner.progress().candidates_done < 3 {
-        planner.step().unwrap();
-    }
-    let before = planner.progress();
-    assert!(planner.queue_verification(upload));
-    let mut result = None;
-    while result.is_none() && !planner.is_finished() {
-        planner.step().unwrap();
-        result = planner.take_verification_result();
-    }
-    assert_eq!(result, Some(false));
-    assert!(!planner.is_finished());
-    assert!(planner.progress().candidates_done >= before.candidates_done);
-    assert!(planner.progress().candidate > 1);
-    assert!(planner.progress().work_steps > before.work_steps);
-    assert_eq!(planner.resting_start(), input.start);
-    while !planner.is_finished() {
-        planner.step().unwrap();
-    }
-    let actual = planner.take_report().unwrap();
-    assert_eq!(actual.plan, expected.plan);
-    assert_eq!(actual.closest_attempt, expected.closest_attempt);
-    assert_eq!(actual.evaluated_candidates, expected.evaluated_candidates);
-    assert_eq!(actual.geometry_rejections, expected.geometry_rejections);
-    assert!(actual.work_steps > expected.work_steps);
-}
-
-#[test]
-fn in_place_verification_reproduces_complete_and_partial_browser_plans() {
-    for case in ["nominal", "partial"] {
+fn browser_import_reproduces_complete_and_partial_plans_without_simulation() {
+    for case in ["scenarios", "partial"] {
         let (_, input) = common::planning::portable(case);
         let plan = calculate(input.clone());
-        let mut planner = input.clone().planner().unwrap();
-        assert!(planner.queue_verification(UploadedPlan::new(input.job, &plan)));
-        while !planner.is_finished() {
+        let upload = UploadedPlan::new(input.job, &plan);
+        let mut planner = input.planner().unwrap();
+        while planner.progress().phase == "geometry" {
             planner.step().unwrap();
         }
-        assert_eq!(planner.take_verification_result(), Some(true), "{case}");
+        let before = planner.progress().work_steps;
+        assert!(planner.queue_browser_plan(upload), "{case}");
+        while !planner.is_finished() {
+            assert_eq!(planner.progress().phase, "browser_route", "{case}");
+            planner.step().unwrap();
+        }
+        assert_eq!(planner.take_upload_result(), Some(true), "{case}");
+        assert_eq!(
+            planner.progress().work_steps - before,
+            plan.route.point_count() as u64,
+            "{case}"
+        );
         assert_eq!(planner.take_report().unwrap().plan, Some(plan), "{case}");
     }
-}
-
-#[test]
-fn mismatched_partial_candidate_restores_the_original_partial_search() {
-    let (_, input) = common::planning::portable("partial");
-    let mut baseline = input.clone().planner().unwrap();
-    while !baseline.is_finished() {
-        baseline.step().unwrap();
-    }
-    let expected = baseline.take_report().unwrap();
-    let mut upload = UploadedPlan::new(input.job, expected.plan.as_ref().unwrap());
-    upload.digest ^= 1;
-    let mut planner = input.planner().unwrap();
-    assert!(planner.queue_verification(upload));
-    while planner.take_verification_result().is_none() {
-        assert!(!planner.is_finished());
-        planner.step().unwrap();
-    }
-    assert!(planner.progress().partial);
-    assert_eq!(planner.progress().candidates_total, CANDIDATES);
-    while !planner.is_finished() {
-        planner.step().unwrap();
-    }
-    let actual = planner.take_report().unwrap();
-    assert_eq!(actual.plan, expected.plan);
-    assert_eq!(actual.evaluated_candidates, expected.evaluated_candidates);
-    assert_eq!(actual.geometry_rejections, expected.geometry_rejections);
 }
 
 #[test]
@@ -313,7 +263,7 @@ fn replaced_jobs_reject_queued_uploads_and_retire_snapshot_chunks() {
         status.restart_reason,
         "starting pose or motor history changed"
     );
-    assert!(!status.verifying);
+    assert!(!status.browser_plan);
 }
 #[test]
 fn snapshots_reject_truncation_trailing_bytes_and_wrong_versions() {
@@ -329,20 +279,33 @@ fn snapshots_reject_truncation_trailing_bytes_and_wrong_versions() {
     assert!(input.encode(&mut [0; 10]).is_none());
 }
 #[test]
-fn upload_protocol_accepts_full_width_digests_and_rejects_malformed_values() {
-    assert!(matches!(
-        ClientMessage::parse("plan:1:2:3:put:23:1:18446744073709551615"),
-        Some(ClientMessage::Planning(_))
-    ));
-    for value in [
-        "plan:1:0:3:get",
-        "plan:1:2:0:get",
-        "plan:1:2:3:get:extra",
-        "plan:1:2:3:put:24:0:1",
-        "plan:1:2:3:put:1:2:1",
-        "plan:1:2:3:put:1:0:18446744073709551616",
-    ] {
-        assert!(ClientMessage::parse(value).is_none(), "{value}");
+fn upload_protocol_round_trips_results_and_rejects_malformed_payloads() {
+    for case in ["nominal", "partial"] {
+        let (_, input) = common::planning::portable(case);
+        let upload = UploadedPlan::new(u64::MAX, &calculate(input));
+        let mut payload = String::new();
+        upload.write_hex(&mut payload).unwrap();
+        let prefix = format!("plan:{0}:{0}:{0}:put:", u64::MAX);
+        let message = format!("{prefix}{payload}");
+        assert!(message.len() <= ezal_core::protocol::PLANNING_UPLOAD_TEXT_CAPACITY);
+        assert_eq!(
+            ClientMessage::parse(&message),
+            Some(ClientMessage::Planning(PlanningIntent {
+                proof: u64::MAX,
+                lease: u64::MAX,
+                job: u64::MAX,
+                upload: Some(upload),
+            }))
+        );
+        for invalid in [
+            format!("{prefix}{}", &payload[..payload.len() - 2]),
+            format!("{prefix}{payload}00"),
+            format!("{prefix}zz"),
+            format!("{prefix}00{}", &payload[2..]),
+            format!("{prefix}{}ff{}", &payload[..8], &payload[10..]),
+        ] {
+            assert_eq!(ClientMessage::parse(&invalid), None, "{invalid}");
+        }
     }
 }
 
@@ -369,7 +332,7 @@ fn progress_reads_do_not_advance_work_and_eta_uses_elapsed_device_time() {
 }
 
 #[test]
-fn validation_cannot_extend_the_original_execution_window() {
+fn browser_plan_cannot_extend_the_original_execution_window() {
     let (mut state, mut worker, client, freshness, mut intent) = setup();
     intent.upload = Some(UploadedPlan::new(
         intent.job,

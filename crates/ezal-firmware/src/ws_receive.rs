@@ -16,10 +16,10 @@ use ezal_core::session::TELEMETRY_PERIOD_MS;
 /// covers the remaining frame header, payload, and every continuation frame.
 const MESSAGE_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// Per-connection capacity includes a tracking selection with maximum-width
-/// identifiers and RFC 6455 §5.5's 125-byte control frames. Keep this shared
+/// Per-connection capacity includes a browser plan upload and RFC 6455 §5.5's 125-byte control frames. Keep this shared
 /// with the parser integration tests; fragments have one combined bound.
-pub const MESSAGE_BUFFER_SIZE: usize = 256;
+pub const MESSAGE_BUFFER_SIZE: usize = 320;
+const _: () = assert!(ezal_core::protocol::PLANNING_UPLOAD_TEXT_CAPACITY <= MESSAGE_BUFFER_SIZE);
 
 // An idle connection must reach its telemetry tick inside this deadline.
 // Otherwise every dashboard would drop and reconnect on the telemetry period,

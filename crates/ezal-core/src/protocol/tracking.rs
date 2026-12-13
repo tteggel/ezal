@@ -303,7 +303,7 @@ impl TrackingTelemetry {
             out.write_str("null")?;
         }
         if let Some(p) = self.planning {
-            write!(out, ",\"progress\":{{\"job\":\"{}\",\"elapsed_ms\":{},\"idle_ms\":{},\"restarts\":{},\"attempt\":{},\"restart_reason\":\"{}\",\"verifying\":{},\"offload_ready\":{},\"upload_error\":{},\"eta_ms\":", p.job, self.now_ms.saturating_sub(p.started_at_ms), self.now_ms.saturating_sub(p.last_progress_at_ms), p.restarts, p.attempt, p.restart_reason, p.verifying, p.offload_ready, p.upload_error)?;
+            write!(out, ",\"progress\":{{\"job\":\"{}\",\"elapsed_ms\":{},\"idle_ms\":{},\"restarts\":{},\"attempt\":{},\"restart_reason\":\"{}\",\"browser_plan\":{},\"offload_ready\":{},\"upload_error\":{},\"eta_ms\":", p.job, self.now_ms.saturating_sub(p.started_at_ms), self.now_ms.saturating_sub(p.last_progress_at_ms), p.restarts, p.attempt, p.restart_reason, p.browser_plan, p.offload_ready, p.upload_error)?;
             number(out, p.eta_ms)?;
             out.write_str(",\"upper_ms\":")?;
             number(out, p.upper_ms)?;

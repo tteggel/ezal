@@ -1438,7 +1438,7 @@ test("real firmware tracking snapshots render arming, independent following, rec
 
 function planningProgress(overrides = {}) {
   return { job: "22", elapsed_ms: 2000, idle_ms: 0, restarts: 0, attempt: 1, restart_reason: "new selection",
-    verifying: false, offload_ready: true, upload_error: false, phase: "scenarios", work_steps: 3000,
+    browser_plan: false, offload_ready: true, upload_error: false, phase: "scenarios", work_steps: 3000,
     candidates_done: 2, candidate: 3, scenario: 2, scenarios: 9, partial: false, eta_ms: 5000, upper_ms: 60000, ...overrides };
 }
 function planningPage(progress = planningProgress(), autoTelemetry = true) {
@@ -1455,7 +1455,7 @@ test("planning reports progress, estimated ETA, waiting, stalled work and repeat
   ui.freshness({ tracking: { ...ui.telemetry.tracking, plan: { ...ui.telemetry.tracking.plan, progress: planningProgress({ phase: "waiting_for_rest", eta_ms: null }) } } });
   assert.match(ui.ids.get("tracking-progress").textContent, /Waiting for fresh, settled feedback.*ETA unavailable/);
 });
-test("browser plan uses current device inputs, uploads a compact result and waits for validation", () => {
+test("browser plan uses current device inputs, uploads a compact result and waits for publication", () => {
   const ui = planningPage();
   const button = ui.ids.get("tracking-offload");
   assert.equal(button.disabled, false);
@@ -1467,13 +1467,13 @@ test("browser plan uses current device inputs, uploads a compact result and wait
   assert.equal(worker.url, "/planner-worker.js");
   worker.receive({ status: 0, phase: "scenarios", candidate: 1, scenario: 1, scenarios: 9, work_steps: 2048, elapsed_ms: 100, candidates_done: 0, partial: false });
   assert.match(ui.ids.get("tracking-browser").textContent, /Browser: scenarios.*ETA estimating/);
-  worker.receive({ status: 1, job: "22", candidate: 1, partial: false, digest: "18446744073709551615" });
-  assert.match(ui.socket.messages.at(-1), /^plan:\d+:1:22:put:1:0:18446744073709551615$/);
+  worker.receive({ status: 1, job: "22", plan: "0300000001" });
+  assert.match(ui.socket.messages.at(-1), /^plan:\d+:1:22:put:0300000001$/);
   assert.equal(worker.terminated, true);
   ui.socket.receive({ type: "planning_result", job: "22", upload: true, ok: true });
-  assert.match(ui.ids.get("tracking-browser").textContent, /validating/);
-  ui.freshness({ tracking: { ...ui.telemetry.tracking, plan: { ...ui.telemetry.tracking.plan, status: "supported", progress: planningProgress({ verifying: true, offload_ready: false, phase: "complete" }) } } });
-  assert.match(ui.ids.get("tracking-browser").textContent, /validated and accepted/);
+  assert.match(ui.ids.get("tracking-browser").textContent, /preparing the browser route/);
+  ui.freshness({ tracking: { ...ui.telemetry.tracking, plan: { ...ui.telemetry.tracking.plan, status: "supported", progress: planningProgress({ browser_plan: true, offload_ready: false, phase: "complete" }) } } });
+  assert.match(ui.ids.get("tracking-browser").textContent, /accepted by the device/);
   assert.equal(button.disabled, true);
 });
 test("replaced jobs, malformed snapshot chunks and worker failure never upload a plan", () => {
@@ -1488,7 +1488,7 @@ test("replaced jobs, malformed snapshot chunks and worker failure never upload a
       if (cause === "failure") worker.onerror();
       if (cause === "stall") ui.clock.advance(30000);
       assert.equal(worker.terminated, true);
-      worker.receive({ status: 1, job: "22", candidate: 1, partial: false, digest: "1" });
+      worker.receive({ status: 1, job: "22", plan: "0300000001" });
     }
     assert.ok(!ui.socket.messages.some((m) => m.includes(":put:")), cause);
     assert.match(ui.ids.get("tracking-browser").textContent, /cancelled|Invalid|failed|stopped reporting/);
@@ -1514,18 +1514,18 @@ test("browser ETA uses the planner's actual candidate rounds", () => {
   }
 });
 
-test("uploaded browser results resolve after mismatch, blocked fallback, or an unplanned job", () => {
+test("uploaded browser results resolve after rejection, blocked fallback, or an unplanned job", () => {
   for (const status of ["planning", "blocked", "unplanned"]) {
     const ui = planningPage();
     ui.ids.get("tracking-offload").dispatch("click");
     ui.socket.planningInput("22", 0, 2, [0, 1]);
-    ui.workers[0].receive({ status: 1, job: "22", candidate: 1, partial: false, digest: "1" });
+    ui.workers[0].receive({ status: 1, job: "22", plan: "0300000001" });
     ui.socket.receive({ type: "planning_result", job: "22", upload: true, ok: true });
-    assert.match(ui.ids.get("tracking-browser").textContent, /validating/);
+    assert.match(ui.ids.get("tracking-browser").textContent, /preparing the browser route/);
     ui.freshness({ tracking: { ...ui.telemetry.tracking, plan: { status, reason: "Unsupported(None)", preview: null,
       ...(status === "planning" ? { progress: planningProgress({ upload_error: true }) } : {}) } } });
-    assert.doesNotMatch(ui.ids.get("tracking-browser").textContent, /device is validating/);
-    assert.match(ui.ids.get("tracking-browser").textContent, /failed equivalence|ended without|no longer pending/);
+    assert.doesNotMatch(ui.ids.get("tracking-browser").textContent, /preparing the browser route/);
+    assert.match(ui.ids.get("tracking-browser").textContent, /rejected the browser plan|ended without|no longer pending/);
   }
 });
 

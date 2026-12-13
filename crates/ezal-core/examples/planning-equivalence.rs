@@ -51,35 +51,45 @@ fn main() {
                 );
                 match report {
                     Err(error) => format!("{{\"status\":3,\"error\":\"{error:?}\"}}"),
-                    Ok(report) => match report.plan {
-                        Some(plan) => {
-                            assert_ne!(
-                                case, "recovery-work-limit",
-                                "unaffordable recovery is unsupported"
-                            );
-                            if case == "partial" {
-                                assert!(!plan.reception().is_complete());
+                    Ok(report) => {
+                        match report.plan {
+                            Some(plan) => {
+                                assert_ne!(
+                                    case, "recovery-work-limit",
+                                    "unaffordable recovery is unsupported"
+                                );
+                                if case == "partial" {
+                                    assert!(!plan.reception().is_complete());
+                                }
+                                let u = UploadedPlan::new(job, &plan);
+                                let mut check = PlanningInput::decode(&bytes[..len])
+                                    .unwrap()
+                                    .planner()
+                                    .unwrap();
+                                while check.progress().phase == "geometry" {
+                                    check.step().unwrap();
+                                }
+                                assert!(check.queue_browser_plan(u), "browser result: {case}");
+                                while !check.is_finished() {
+                                    assert_eq!(check.progress().phase, "browser_route");
+                                    check.step().unwrap();
+                                }
+                                let checked = check.take_report().unwrap();
+                                assert_eq!(
+                                    checked.plan.as_ref(),
+                                    Some(&plan),
+                                    "browser import: {case}"
+                                );
+                                let mut payload = String::new();
+                                u.write_hex(&mut payload).unwrap();
+                                format!("{{\"status\":1,\"job\":\"{}\",\"work_steps\":{},\"plan\":\"{}\"}}", u.job, report.work_steps, payload)
                             }
-                            let u = UploadedPlan::new(job, &plan);
-                            // Rechecking the compact upload must reproduce every field.
-                            let mut check = PlanningInput::decode(&bytes[..len])
-                                .unwrap()
-                                .planner()
-                                .unwrap();
-                            check.verify_candidate(u.candidate, u.partial).unwrap();
-                            while !check.is_finished() {
-                                check.step().unwrap();
-                            }
-                            let checked = check.take_report().unwrap();
-                            assert_eq!(checked.plan.as_ref(), Some(&plan), "upload replay: {case}");
-                            assert!(u.matches(&plan));
-                            format!("{{\"status\":1,\"job\":\"{}\",\"candidate\":{},\"partial\":{},\"digest\":\"{}\",\"work_steps\":{}}}", u.job, u.candidate, u.partial, u.digest, report.work_steps)
-                        }
-                        None => format!(
+                            None => format!(
                         "{{\"status\":2,\"error\":\"No supported route found\",\"work_steps\":{}}}",
                         report.work_steps
                     ),
-                    },
+                        }
+                    }
                 }
             }
         };

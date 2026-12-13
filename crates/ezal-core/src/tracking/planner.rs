@@ -396,11 +396,9 @@ struct RunMetrics {
     truncated: bool,
 }
 
-struct Verification {
-    upload: super::offload::UploadedPlan,
-    // Start verification only between local candidates, so the workspace can
-    // be reused while the original report and all completed work stay intact.
-    resume: Option<(usize, bool)>,
+struct BrowserRoute {
+    reception: ReceptionCoverage,
+    resume: (usize, bool),
 }
 
 /// One `step` performs at most one sky look-up and one simulator service, or
@@ -416,9 +414,8 @@ pub struct Planner<E> {
     geometry_step_ms: u32,
     phase: Phase,
     candidate: usize,
-    single_candidate: bool,
-    verification: Option<Verification>,
-    verification_result: Option<bool>,
+    browser_route: Option<BrowserRoute>,
+    upload_result: Option<bool>,
     route: Route,
     bridge: Option<Bridge>,
     build_index: usize,
@@ -516,9 +513,8 @@ impl<E: Ephemeris> Planner<E> {
             geometry_step_ms: 2_000,
             phase: Phase::Geometry,
             candidate: 0,
-            single_candidate: false,
-            verification: None,
-            verification_result: None,
+            browser_route: None,
+            upload_result: None,
             route: Route {
                 choice,
                 points: Vec::new(),
@@ -546,82 +542,109 @@ impl<E: Ephemeris> Planner<E> {
         })
     }
 
-    /// Restrict a fresh planner to a browser's chosen candidate. Geometry,
-    /// preparation, every scenario, recovery and final coast still run here.
-    pub fn verify_candidate(&mut self, candidate: u8, partial: bool) -> Result<(), PlanningError> {
-        if self.report.work_steps != 0 || usize::from(candidate) >= route::CANDIDATES {
-            return Err(PlanningError::Configuration);
-        }
-        self.candidate = usize::from(candidate);
-        self.route.choice = route::choice(self.candidate);
-        self.assessment = Assessment::new(self.route.choice);
-        self.partial_round = partial;
-        self.single_candidate = true;
-        Ok(())
-    }
-
-    /// Queue an uploaded candidate for the next local candidate boundary. The
-    /// same workspace validates it, retaining the local report and next route.
-    pub fn queue_verification(&mut self, upload: super::offload::UploadedPlan) -> bool {
+    /// Use the browser's simulation result and build its route from device geometry.
+    pub fn queue_browser_plan(&mut self, upload: super::offload::UploadedPlan) -> bool {
+        let candidate = usize::from(upload.candidate);
         if self.is_finished()
-            || self.single_candidate
-            || self.verification.is_some()
-            || usize::from(upload.candidate) >= route::CANDIDATES
+            || self.phase == Phase::Geometry
+            || self.browser_route.is_some()
+            || candidate >= route::CANDIDATES
+            || !self.valid_browser_result(&upload)
         {
             return false;
         }
-        self.verification = Some(Verification {
-            upload,
-            resume: None,
+        let mut assessment = Assessment::new(route::choice(candidate));
+        assessment.completed_scenarios = self.config.scenarios.len();
+        assessment.preparation_ms = upload.preparation_ms;
+        assessment.preparation_lead_ms = upload.preparation_lead_ms;
+        assessment.prepare_at_ms = upload.prepare_at_ms;
+        assessment.prepare_from_ms = upload.prepare_from_ms;
+        assessment.sampled_peak_deg = upload.sampled_peak_deg;
+        assessment.bounded_peak_deg = upload.bounded_peak_deg;
+        assessment.energized_ms = upload.energized_ms;
+        assessment.reversals = upload.reversals;
+        assessment.transitions = upload.transitions;
+        if let Some(gap) = upload.reception.gap() {
+            assessment.gap_time_ms = u64::from(gap.missed.end_ms - gap.missed.start_ms);
+            assessment
+                .gaps
+                .push(PlannedGap {
+                    start_ms: gap.missed.start_ms,
+                    end_ms: gap.missed.end_ms,
+                })
+                .expect("one gap");
+        }
+        self.browser_route = Some(BrowserRoute {
+            reception: upload.reception,
+            resume: (self.candidate, self.partial_round),
         });
-        self.verification_result = None;
+        if self.phase != Phase::Build {
+            self.report.evaluated_candidates -= 1;
+        }
+        self.candidate = candidate;
+        self.partial_round = !upload.reception.is_complete();
+        self.reset_candidate();
+        self.assessment = assessment;
+        self.upload_result = None;
         true
     }
 
-    /// Consume the receipt's equivalence result. A rejected receipt has already
-    /// restored the next local candidate, with the original captured inputs.
-    pub fn take_verification_result(&mut self) -> Option<bool> {
-        self.verification_result.take()
-    }
-
-    fn verification_active(&self) -> bool {
-        self.verification
-            .as_ref()
-            .is_some_and(|v| v.resume.is_some())
-    }
-
-    fn finish_verification(&mut self, reception: Option<ReceptionCoverage>) {
-        let verification = self.verification.take().expect("active verification");
-        let matched = reception.is_some_and(|reception| {
-            super::offload::PlanIdentity {
-                route: &self.route,
-                window: &self.window,
-                config: &self.config,
-                calibration: &self.calibration,
-                actuator: self.start.actuator.configuration(),
-                assessment: &self.assessment,
-                reception,
+    fn valid_browser_result(&self, upload: &super::offload::UploadedPlan) -> bool {
+        let aos = self.window.aos_at_ms;
+        if !upload.reception.valid(self.window)
+            || !upload.sampled_peak_deg.is_finite()
+            || !upload.bounded_peak_deg.is_finite()
+            || upload.sampled_peak_deg < 0.0
+            || upload.bounded_peak_deg < upload.sampled_peak_deg
+            || upload.bounded_peak_deg > self.config.allocation_deg()
+            || upload.prepare_from_ms < self.start.at_ms
+            || upload.prepare_from_ms > upload.prepare_at_ms
+        {
+            return false;
+        }
+        if let Some(gap) = upload.reception.gap() {
+            if upload.prepare_from_ms != upload.prepare_at_ms {
+                return false;
             }
-            .fingerprint()
-                == verification.upload.digest
-        });
-        self.verification_result = Some(matched);
-        if matched {
-            self.report.plan = Some(TrackingPlan {
-                reception: reception.unwrap(),
-                route: self.route.clone(),
-                window: self.window,
-                config: self.config.clone(),
-                calibration: self.calibration,
-                actuator: self.start.actuator.configuration(),
-                assessment: self.assessment.clone(),
-            });
-            self.phase = Phase::Complete;
-        } else {
-            let (candidate, partial_round) = verification.resume.expect("candidate boundary");
-            self.candidate = candidate;
-            self.partial_round = partial_round;
-            self.reset_candidate();
+            if gap.late_acquisition {
+                return upload.prepare_at_ms == gap.recovery_at_ms
+                    && gap.recovery_at_ms
+                        == aos.max(
+                            self.start
+                                .at_ms
+                                .saturating_add(super::PARTIAL_ADMISSION_LEAD_MS),
+                        )
+                    && upload.preparation_ms == 0
+                    && upload.preparation_lead_ms == 0;
+            }
+        }
+        if upload.preparation_ms > MAX_PREPARATION_MS {
+            return false;
+        }
+        let lead = 60_000.max(upload.preparation_ms + 20_000);
+        let scheduled = match self.config.preparation_timing {
+            PreparationTiming::Scheduled => self.start.at_ms.max(aos.saturating_sub(lead)),
+            PreparationTiming::Immediate => self.start.at_ms,
+        };
+        upload.prepare_at_ms == scheduled
+            && upload.prepare_at_ms <= aos
+            && upload.preparation_lead_ms == lead
+    }
+
+    /// Consume the result of rebuilding the browser-selected route.
+    pub fn take_upload_result(&mut self) -> Option<bool> {
+        self.upload_result.take()
+    }
+
+    fn candidate_plan(&self, reception: ReceptionCoverage) -> TrackingPlan {
+        TrackingPlan {
+            reception,
+            route: self.route.clone(),
+            window: self.window,
+            config: self.config.clone(),
+            calibration: self.calibration,
+            actuator: self.start.actuator.configuration(),
+            assessment: self.assessment.clone(),
         }
     }
 
@@ -631,6 +654,7 @@ impl<E: Ephemeris> Planner<E> {
         PlannerProgress {
             phase: match self.phase {
                 Phase::Geometry => "geometry",
+                Phase::Build if self.browser_route.is_some() => "browser_route",
                 Phase::Build => "route",
                 Phase::Probe => "preparation",
                 Phase::Verify => "scenarios",
@@ -662,7 +686,7 @@ impl<E: Ephemeris> Planner<E> {
     pub const fn source(&self) -> &E {
         &self.source
     }
-    /// Original serviced resting snapshot, retained throughout verification.
+    /// Original serviced resting snapshot for the browser job.
     pub const fn resting_start(&self) -> RestingStart {
         self.start
     }
@@ -687,14 +711,6 @@ impl<E: Ephemeris> Planner<E> {
         if self.phase == Phase::Complete {
             return Ok(());
         }
-        if self.phase == Phase::Build && self.build_index == 0 {
-            if let Some(verification) = self.verification.as_mut().filter(|v| v.resume.is_none()) {
-                verification.resume = Some((self.candidate, self.partial_round));
-                self.candidate = usize::from(verification.upload.candidate);
-                self.partial_round = verification.upload.partial;
-                self.reset_candidate();
-            }
-        }
         self.report.work_steps += 1;
         let result = if self.report.work_steps > MAX_PLANNING_STEPS {
             Err(PlanningError::WorkLimit)
@@ -714,10 +730,6 @@ impl<E: Ephemeris> Planner<E> {
             }
         };
         if let Err(error) = result {
-            if self.verification_active() && error != PlanningError::WorkLimit {
-                self.finish_verification(None);
-                return Ok(());
-            }
             self.error = Some(error);
             self.report.plan = None;
             self.sim = None;
@@ -788,12 +800,10 @@ impl<E: Ephemeris> Planner<E> {
     }
 
     fn next_candidate(&mut self) {
-        if self.verification_active() {
-            self.finish_verification(None);
-            return;
-        }
-        if self.single_candidate {
-            self.phase = Phase::Complete;
+        if let Some(browser) = self.browser_route.take() {
+            (self.candidate, self.partial_round) = browser.resume;
+            self.upload_result = Some(false);
+            self.reset_candidate();
             return;
         }
         self.candidate += 1;
@@ -826,7 +836,7 @@ impl<E: Ephemeris> Planner<E> {
             self.bridge = route::bridge(&self.geometry, self.route.choice);
             if matches!(self.route.choice.kind, RouteKind::OverTop { .. }) && self.bridge.is_none()
             {
-                self.report.geometry_rejections += usize::from(!self.verification_active());
+                self.report.geometry_rejections += usize::from(self.browser_route.is_none());
                 self.next_candidate();
                 return;
             }
@@ -837,7 +847,7 @@ impl<E: Ephemeris> Planner<E> {
             self.bridge,
         );
         if !Pointing::new(point.az, point.el).is_valid_for(self.calibration) {
-            self.report.geometry_rejections += usize::from(!self.verification_active());
+            self.report.geometry_rejections += usize::from(self.browser_route.is_none());
             self.next_candidate();
             return;
         }
@@ -848,7 +858,13 @@ impl<E: Ephemeris> Planner<E> {
             .expect("same capacity as geometry");
         self.build_index += 1;
         if self.build_index == self.geometry.len() {
-            self.report.evaluated_candidates += usize::from(!self.verification_active());
+            if let Some(browser) = self.browser_route.take() {
+                self.report.plan = Some(self.candidate_plan(browser.reception));
+                self.upload_result = Some(true);
+                self.phase = Phase::Complete;
+                return;
+            }
+            self.report.evaluated_candidates += 1;
             self.phase = Phase::Probe;
             if self.start.at_ms >= self.window.aos_at_ms && self.partial_round {
                 self.begin_partial(None);
@@ -1198,14 +1214,6 @@ impl<E: Ephemeris> Planner<E> {
     }
 
     fn finish_candidate(&mut self) {
-        if self.verification_active() {
-            if self.assessment.failure.is_none() {
-                self.finish_verification(Some(ReceptionCoverage::Complete));
-            } else if !self.try_partial() {
-                self.finish_verification(None);
-            }
-            return;
-        }
         if self
             .report
             .closest_attempt
@@ -1221,15 +1229,7 @@ impl<E: Ephemeris> Planner<E> {
                 .as_ref()
                 .is_none_or(|plan| self.assessment.better_than(&plan.assessment))
         {
-            self.report.plan = Some(TrackingPlan {
-                reception: ReceptionCoverage::Complete,
-                route: self.route.clone(),
-                window: self.window,
-                config: self.config.clone(),
-                calibration: self.calibration,
-                actuator: self.start.actuator.configuration(),
-                assessment: self.assessment.clone(),
-            });
+            self.report.plan = Some(self.candidate_plan(ReceptionCoverage::Complete));
         }
         if !self.try_partial() {
             self.next_candidate();

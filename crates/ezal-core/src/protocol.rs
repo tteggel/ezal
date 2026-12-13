@@ -17,7 +17,9 @@ use crate::coordination::TelemetrySnapshot;
 use core::fmt;
 
 mod planning;
-pub use planning::{PlanningIntent, PLANNING_CHUNK_HEADER_SIZE, PLANNING_CHUNK_SIZE};
+pub use planning::{
+    PlanningIntent, PLANNING_CHUNK_HEADER_SIZE, PLANNING_CHUNK_SIZE, PLANNING_UPLOAD_TEXT_CAPACITY,
+};
 mod startup_rest;
 mod tracking;
 pub use startup_rest::{
@@ -82,7 +84,7 @@ fn parse_drive(message: &str) -> Option<DriveCommand> {
 }
 
 /// A client-originated WebSocket message.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ClientMessage {
     /// Request controller ownership for this connection.
     TakeControl,
@@ -95,7 +97,7 @@ pub enum ClientMessage {
     Tracking(TrackingIntent),
     /// Operator assertion that both motors were already rested at startup.
     StartupRest(StartupRestIntent),
-    /// Portable planning snapshot or a candidate to validate.
+    /// Portable planning snapshot or a completed browser result.
     Planning(PlanningIntent),
 }
 

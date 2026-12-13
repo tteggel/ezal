@@ -215,20 +215,8 @@ impl<E: Ephemeris> Planner<E> {
                 end_ms: gap.missed.end_ms,
             })
             .expect("one gap");
-        if self.verification_active() {
-            self.finish_verification(Some(reception));
-            return Ok(());
-        }
         self.report.closest_attempt = Some(self.assessment.clone());
-        self.report.plan = Some(TrackingPlan {
-            reception,
-            route: self.route.clone(),
-            window: self.window,
-            config: self.config.clone(),
-            calibration: self.calibration,
-            actuator: self.start.actuator.configuration(),
-            assessment: self.assessment.clone(),
-        });
+        self.report.plan = Some(self.candidate_plan(reception));
         self.phase = Phase::Complete;
         Ok(())
     }
